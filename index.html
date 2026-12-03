@@ -626,7 +626,7 @@ let nick=''; try{ nick=(localStorage.getItem('jungleRush_nick')||'').slice(0,16)
 function saveNick(){ try{ localStorage.setItem('jungleRush_nick',nick); }catch(e){} }
 function escNick(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 // ---- 等級系統（經驗/升級/獎勵；跨關卡存檔）----
-let cheatGod=false, cheatSpeed=false;                  // 密技 jasonhuang：無敵＋移速（限本關）
+let cheatGod=false, cheatSpeed=false;                  // 測試用：無敵＋移速（12-04 起不再開放金手指，僅自動測試使用）
 let plvl=1, pxp=0, luFxT=0, pendingRw=[];
 try{ plvl=Math.max(1,parseInt(localStorage.getItem('jungleRush_lvl'))||1);
      pxp=Math.max(0,parseInt(localStorage.getItem('jungleRush_xp'))||0); }catch(e){}
@@ -1457,7 +1457,7 @@ function updatePlayer(dt){
     if(player.dashT<=1e-6){ player.dashT=0; player.dashEnd=true; }   // 浮點殘值歸零（防多衝一幀）
     if(Math.random()<dt*45) afterimages.push({x:player.x,y:player.y,face:player.face,pose:heroPose(),rig:heroRig(),life:0.16});
   }else{
-    const maxSpd=(player.crouch?CROUCH_MAX:WALK_MAX)*spdMul();   // Lv8 +30%／jasonhuang ×2
+    const maxSpd=(player.crouch?CROUCH_MAX:WALK_MAX)*spdMul();   // Lv8 +30%／測試用 ×2
     const target=mv*maxSpd;
     if(player.dashEnd){ player.dashEnd=false; player.brakeRate=0; player.vx=target; }   // 衝刺收尾：直接回正常走速（有按續走、沒按即停），不拖著滑行
     const speedingUp = target!==0 && (player.vx===0 || (Math.sign(target)===Math.sign(player.vx) && Math.abs(target)>=Math.abs(player.vx)));
@@ -2196,7 +2196,8 @@ function burnIdx(k,age){ const n=SHEET[k].n, a=Math.max(0,(age||0)-0.3); return 
 const sw=k=>SPRITE_DIM[k][0]/2, sh=k=>SPRITE_DIM[k][1]/2;      // 遊戲中的寬高
 const HIP={hero:0.67, soldier:0.67, runner:0.67, shield:0.70, hostage:0.64};   // 腰線（由上往下比例；蹲下時壓扁腰線以下）
 const GUN_PIV_Y=SHEET.gun.pivy/SHEET.gun.h;   // 槍管零件的轉軸高度
-const GUN_TIP={rifle:[14.6,-3.5], shotgun:[22.9,-3.5], flame:[23.8,-3.8], grenade:[21.1,-1.9], rocket:[26.4,-2.4]};   // 12-01 實測槍口（轉軸座標：x 往槍口、y 負＝槍管高於握把）
+const MUZ_FX_DY=[6.5,4,1,6.7];   // 12-04 fxMuzzle 各格圖案中心低於格子中線的量（原圖像素；格高 26）
+const GUN_TIP={rifle:[14.6,-0.5], shotgun:[22.9,-3.5], flame:[23.8,-3.8], grenade:[21.1,-1.9], rocket:[26.4,-2.4]};   // 12-01 實測槍口（轉軸座標：x 往槍口、y 負＝槍管高於握把）
 const GUN_LEN={rifle:23, shotgun:23, flame:24, grenade:21, rocket:26};   // 相容舊程式（僅長度）
 const ready=k=>SPR[k]&&SPR[k].complete&&SPR[k].naturalWidth>0;
 // 畫動畫條的第 f 格：頭中心對齊 x、腳底對齊 footY；crouch＝腿部壓扁
@@ -2990,8 +2991,9 @@ function drawMuzzle(x,y,s,fi,enemy){
   if(!enemy && player.weapon==='shotgun' &&
      fxFrame('fxMuzzleS', fi===undefined?Math.min(3,((0.05-player.muzzle)/0.05*4)|0):fi,
              x-2*Math.sign(s), y, 30*Math.abs(s), 0.05, 0.5, s<0)) return;   // 12-01 散彈扇形火光（049）
-  if(fxFrame(enemy?'fxMuzzleE':'fxMuzzle', fi===undefined?Math.min(3,((0.05-player.muzzle)/0.05*4)|0):fi,
-             x-2*Math.sign(s), y, (enemy?13:22)*Math.abs(s), 0, 0.5, s<0)) return;
+  const mfI=fi===undefined?Math.min(3,((0.05-player.muzzle)/0.05*4)|0):fi, mfDy=enemy?0:MUZ_FX_DY[mfI]*22*Math.abs(s)/46;   // 12-04 火光圖案偏下 → 逐格上補
+  if(fxFrame(enemy?'fxMuzzleE':'fxMuzzle', mfI,
+             x-2*Math.sign(s), y-mfDy, (enemy?13:22)*Math.abs(s), 0, 0.5, s<0)) return;
   ctx.fillStyle='#ffb43a';
   ctx.beginPath(); ctx.moveTo(x,y-5*s); ctx.lineTo(x+13*s,y); ctx.lineTo(x,y+5*s); ctx.lineTo(x+3*s,y); ctx.closePath(); ctx.fill();
   px(x,y-7*s,3*s,14*s,'#ffd84d');
@@ -4654,10 +4656,6 @@ function doCheat(){
   if(c==='greedisgood'){ coins+=50000; saveWallet(); m.textContent='💰 財源滾滾！金幣 ＋50,000'; sndCheat(); }
   else if(c==='igs888'&&!cheatOnceGet().igs888){ cheatOnceUse('igs888'); coins+=50000; saveWallet(); m.textContent='💰 財源滾滾！金幣 ＋50,000'; sndCheat(); }
   else if(c==='whosyourdaddy'){ maxHearts=10; hearts=10; updHearts(); m.textContent='💪 天下無敵！❤ 上限 =10 並補滿'; sndCheat(); }
-  else if(c==='jasonhuang'){
-    if(!running){ m.textContent='（要在關卡中使用才有效）'; }
-    else{ cheatGod=true; cheatSpeed=true; m.textContent='🥷 作者測試！無敵、移動速度+100%'; sndCheat(); }
-  }
   else if(c==='thereisnospoon'){
     if(!running){ m.textContent='（要在關卡中使用才有效）'; }
     else{
