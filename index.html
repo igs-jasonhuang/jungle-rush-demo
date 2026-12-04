@@ -621,7 +621,11 @@ const ARENA_W=1200, AX_IN=WORLD_W+120;         // BOSS 房寬度／進房觸發�
 try{ levelsCleared=JSON.parse(localStorage.getItem('jungleRush_levels')||'[]'); }catch(e){}
 function saveLevels(){ try{ localStorage.setItem('jungleRush_levels',JSON.stringify(levelsCleared)); }catch(e){} }
 try{ const cw=localStorage.getItem('jungleRush_coins'); if(cw!==null) coins=Math.max(0,parseInt(cw)||0); }catch(e){}
-function saveWallet(){ try{ localStorage.setItem('jungleRush_coins',String(coins)); }catch(e){} }
+let lifeB0=0, lifeW0=0; try{ const lw=JSON.parse(localStorage.getItem('jungleRush_life')||'null'); if(lw){ lifeB0=+lw.b||0; lifeW0=+lw.w||0; } }catch(e){}   // 12-04 本機累計押注／贏分（排行榜用）
+const lifeBet=()=>Math.max(0,Math.round(lifeB0+stats.totalBet)), lifeWin=()=>Math.max(0,Math.round(lifeW0+stats.totalWin));
+function saveWallet(){ try{ localStorage.setItem('jungleRush_coins',String(coins)); localStorage.setItem('jungleRush_life',JSON.stringify({b:lifeBet(),w:lifeWin()})); }catch(e){} }
+addEventListener('pagehide',()=>{ try{ saveWallet(); }catch(e){} });
+document.addEventListener('visibilitychange',()=>{ if(document.hidden){ try{ saveWallet(); }catch(e){} } });
 let nick=''; try{ nick=(localStorage.getItem('jungleRush_nick')||'').slice(0,16); }catch(e){}
 function saveNick(){ try{ localStorage.setItem('jungleRush_nick',nick); }catch(e){} }
 function escNick(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
@@ -1293,6 +1297,7 @@ function softReset(){
 function fullReset(keepWallet){
   if(!keepWallet) coins=START_COINS;                 // 進關＝錢包帶著走；R＝硬重置歸零
   saveWallet();
+  lifeB0+=stats.totalBet; lifeW0+=stats.totalWin;   // 本局併入累計基數，再清本局統計
   stats={shots:0,hits:0,totalBet:0,totalWin:0,refunds:0,refillTimes:0,kills:0,items:0};
   LEVEL_SEED=(FORCE_SEED!=null)?(FORCE_SEED>>>0):((Math.random()*4294967296)>>>0);   // 每局重抽地圖
   buildLevel(); buildProps();
@@ -2008,7 +2013,7 @@ function update(dt,now){
   updateCorpses(dt);
   for(const f of floaters){ f.y+=f.vy*dt; f.life-=dt; }
   floaters=floaters.filter(f=>f.life>0);
-  if(bestDirty && time-lastSave>2){ saveBest(); lastSave=time; }
+  if(time-lastSave>2){ if(bestDirty) saveBest(); else saveWallet(); lastSave=time; }   // 12-04 每 2 秒存一次錢包＋累計
 }
 
 // ====== 角色素材資料（來源：AI 生成之 Gemini 角色圖）======
@@ -3380,12 +3385,14 @@ function drawTerrain(){
     if(useFgTex){                                    // 地板材質貼圖（11-26 Neon 交付；關閉＝原程式繪製）
       const gw=SPR.fgGround.lw, gh=SPR.fgGround.lh, GY=groundGY();   // GY＝貼圖踩踏線（拉平版實測中位數 5.5px；貼地開關＋2）
       ctx.save(); ctx.beginPath(); ctx.rect(s.x0, s.top-20, w, H-s.top+20); ctx.clip();
-      const deep=s.top-GY+gh-6;                       // 貼圖下緣以下：補深土（深坑壁／高台）
-      if(deep < H){
-        ctx.fillStyle='#2a1d11'; ctx.fillRect(s.x0, deep, w, H-deep);
-        ctx.fillStyle=PAT_DIRT; ctx.globalAlpha=0.55; ctx.fillRect(s.x0, deep, w, H-deep); ctx.globalAlpha=1;
-      }
+      const deep=s.top-GY+gh-6;                       // 貼圖下緣以下（高台／深坑壁）
       const xs=Math.floor(Math.max(s.x0, camX-gw)/gw)*gw, xe=Math.min(s.x1, camX+W+gw);
+      if(deep < H){                                   // 12-04 改用貼圖的地底材質帶往下重複鋪（錯半格），和上面同材質
+        ctx.fillStyle='#2a1d11'; ctx.fillRect(s.x0, deep, w, H-deep);
+        const G=SPR.fgGround, k=G.naturalHeight/gh, BY=56, BH=gh-BY-4;
+        for(let r=0, yy=deep-2; yy<H; r++, yy+=BH-2){ const ox=(r%2)?gw*0.5:0;
+          for(let tx=xs-gw+ox; tx<xe; tx+=gw) ctx.drawImage(G, 0, BY*k, G.naturalWidth, BH*k, tx, yy, gw, BH); }
+      }
       for(let tx=xs; tx<xe; tx+=gw) ctx.drawImage(SPR.fgGround, tx, s.top-GY, gw, gh);
       ctx.restore();
       for(const [ex,d] of [[s.x0,1],[s.x1,-1]]){     // 崖面陰影與收邊
@@ -3393,15 +3400,6 @@ function drawTerrain(){
         cg.addColorStop(0,'rgba(16,10,5,.65)'); cg.addColorStop(1,'rgba(16,10,5,0)');
         ctx.fillStyle=cg; ctx.fillRect(Math.min(ex,ex+d*10),s.top,10,H-s.top);
         px(d>0?ex:ex-2,s.top,2,H-s.top,'#161008');
-      }
-      const ln=segAt(s.x0-3), rn=segAt(s.x1+3);      // 臨空崖邊木支柱（沿用原樣式）
-      const posts=[];
-      if(!ln||ln.top>s.top+2) posts.push(s.x0+5);
-      if(!rn||rn.top>s.top+2) posts.push(s.x1-12);
-      for(const ex of posts){
-        px(ex-1,s.top+3,9,48,'#211a10');
-        px(ex,s.top+4,7,46,'#56452c'); px(ex+1,s.top+4,2,46,'#6d5a3a');
-        px(ex-2,s.top+1,12,4,'#4a3a24'); px(ex-2,s.top+1,12,1,'#5e4b2e');
       }
       continue;
     }
@@ -3415,18 +3413,6 @@ function drawTerrain(){
       cg.addColorStop(0,'rgba(20,12,6,.55)'); cg.addColorStop(1,'rgba(20,12,6,0)');
       ctx.fillStyle=cg; ctx.fillRect(Math.min(ex,ex+d*10),s.top,10,H-s.top);
       px(d>0?ex:ex-2,s.top,2,H-s.top,'#1e140a');
-    }
-    // 崖邊木支柱（參考圖的木架支撐感；只畫臨空的邊）
-    {
-      const ln=segAt(s.x0-3), rn=segAt(s.x1+3);
-      const posts=[];
-      if(!ln||ln.top>s.top+2) posts.push(s.x0+5);
-      if(!rn||rn.top>s.top+2) posts.push(s.x1-12);
-      for(const ex of posts){
-        px(ex-1,s.top+3,9,48,'#211a10');
-        px(ex,s.top+4,7,46,'#56452c'); px(ex+1,s.top+4,2,46,'#6d5a3a');
-        px(ex-2,s.top+1,12,4,'#4a3a24'); px(ex-2,s.top+1,12,1,'#5e4b2e');
-      }
     }
     // 草皮：描邊＋兩層綠＋高光＋下垂草根
     px(s.x0,s.top-2,w,3,'#1a220e');
@@ -4513,10 +4499,10 @@ document.getElementById('ddSel').onclick=()=>{ closeDeathDlg(false); openLevelSe
 document.getElementById('ddFame').onclick=()=>{
   if(document.getElementById('ddFame').disabled) return;
   const nm=(nick||'佚名').slice(0,16);
-  board.push({n:nm,pl:plvl,lv:LEVEL_NUM,d:runDist,b:stats.totalBet,w:stats.totalWin,t:Date.now(),iap:giftIAP()});
+  board.push({n:nm,pl:plvl,lv:LEVEL_NUM,d:runDist,b:lifeBet(),w:lifeWin(),t:Date.now(),iap:giftIAP()});
   board.sort((a,b)=> (b.lv||0)-(a.lv||0) || b.d-a.d || a.t-b.t); board=board.slice(0,50);
   saveBoard(); registered=true;
-  lastReg={n:nm,pl:plvl,lv:LEVEL_NUM,d:runDist,b:stats.totalBet,w:stats.totalWin,t:Date.now(),iap:giftIAP()};
+  lastReg={n:nm,pl:plvl,lv:LEVEL_NUM,d:runDist,b:lifeBet(),w:lifeWin(),t:Date.now(),iap:giftIAP()};
   try{ boardUpP=fetch(BOARD_API,{method:'POST',body:JSON.stringify(lastReg)}).catch(()=>{}); }catch(e){ boardUpP=null; }
   pendingResume=(dlgMode==='death');
   deathDlg.style.display='none';
@@ -4527,10 +4513,10 @@ document.getElementById('ddOk').onclick=()=>{
   const wN=nameWidth(nm);
   if(!nm){ document.getElementById('ddErr').textContent='名字不能是空的'; return; }
   if(wN>16){ document.getElementById('ddErr').textContent='太長了：目前 '+wN+' 半形字（上限 16）'; return; }
-  board.push({n:nm,pl:plvl,lv:LEVEL_NUM,d:runDist,b:stats.totalBet,w:stats.totalWin,t:Date.now(),iap:giftIAP()});
+  board.push({n:nm,pl:plvl,lv:LEVEL_NUM,d:runDist,b:lifeBet(),w:lifeWin(),t:Date.now(),iap:giftIAP()});
   board.sort((a,b)=> (b.lv||0)-(a.lv||0) || b.d-a.d || a.t-b.t); board=board.slice(0,50);
   saveBoard(); registered=true;
-  lastReg={n:nm,pl:plvl,lv:LEVEL_NUM,d:runDist,b:stats.totalBet,w:stats.totalWin,t:Date.now(),iap:giftIAP()};
+  lastReg={n:nm,pl:plvl,lv:LEVEL_NUM,d:runDist,b:lifeBet(),w:lifeWin(),t:Date.now(),iap:giftIAP()};
   try{ boardUpP=fetch(BOARD_API,{method:'POST',body:JSON.stringify(lastReg)}).catch(()=>{}); }catch(e){ boardUpP=null; }   // 上傳全服榜（失敗不擋）
   pendingResume=(dlgMode==='death');
   deathDlg.style.display='none';
@@ -4869,7 +4855,7 @@ document.getElementById('lvReset').onclick=()=>{
     plvl=1; pxp=0; pendingRw=[]; saveLvl();
     nick=''; saveNick();   // 重置後第一次進關重新取暱稱
     levelsCleared=[]; saveLevels();
-    coins=START_COINS; saveWallet();
+    coins=START_COINS; lifeB0=0; lifeW0=0; stats.totalBet=0; stats.totalWin=0; saveWallet();
     try{ localStorage.removeItem('jungleRush_cheatOnce'); localStorage.removeItem('jungleRush_iap'); localStorage.removeItem('jungleRush_giftIcon'); }catch(e){}
     showLvGift(); buildLevelPanel(); updLvCoins();
     t.dataset.k='done'; t.style.color='#9fe0a0'; t.textContent='已重置：等級 1、關卡回到 1-1、金幣 '+fmt(START_COINS);
